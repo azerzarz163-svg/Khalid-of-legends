@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>لعبة باتل رويال 3D - شخصيات بشرية</title>
+  <style>
+    body, html { margin: 0; padding: 0; overflow: hidden; font-family: Arial, sans-serif; }
+    canvas { display: block; touch-action: none; }
+
+    #ui-layer {
+      position: absolute; top: 15px; left: 15px; color: white; pointer-events: none;
+      text-shadow: 2px 2px 4px #000; font-size: 18px; user-select: none;
+    }
+    #health-bar-container {
+      width: 200px; height: 22px; background: rgba(0,0,0,0.6); border: 2px solid white;
+      border-radius: 10px; margin-bottom: 10px; overflow: hidden;
+    }
+    #health-bar-fill {
+      width: 100%; height: 100%; background: #2ecc71; border-radius: 8px; transition: width 0.2s;
+    }
+    #ammo-display { margin-top: 5px; font-weight: bold; }
+
+    #touch-controls {
+      position: absolute; bottom: 40px; width: 100%; display: flex; justify-content: space-between;
+      pointer-events: none; padding: 0 20px; box-sizing: border-box;
+    }
+    .joystick-area {
+      width: 140px; height: 140px; background: rgba(255,255,255,0.15); border-radius: 70px;
+      position: relative; pointer-events: auto;
+    }
+    .joystick-thumb {
+      width: 60px; height: 60px; background: rgba(255,255,255,0.5); border-radius: 30px;
+      position: absolute; top: 40px; left: 40px; transition: all 0.05s; pointer-events: none;
+    }
+    .right-buttons {
+      display: flex; flex-direction: column; align-items: flex-end; gap: 18px;
+      pointer-events: auto;
+    }
+    .btn {
+      width: 70px; height: 70px; border-radius: 35px; background: rgba(0,0,0,0.55);
+      border: 2px solid white; color: white; font-size: 24px; display: flex;
+      align-items: center; justify-content: center; user-select: none; touch-action: none;
+    }
+    .btn.shoot { background: rgba(231, 76, 60, 0.7); }
+    .btn.jump  { background: rgba(52, 152, 219, 0.7); }
+  </style>
+</head>
+<body>
+  <div id="ui-layer">
+    <div id="health-bar-container">
+      <div id="health-bar-fill"></div>
+    </div>
+    <div id="ammo-display">🔫 الذخيرة: 30 / 30</div>
+  </div>
+
+  <div id="touch-controls">
+    <div class="joystick-area" id="joystick-area">
+      <div class="joystick-thumb" id="joystick-thumb"></div>
+    </div>
+    <div class="right-buttons">
+      <div class="btn shoot" id="btn-shoot">🔫</div>
+      <div class="btn jump"  id="btn-jump">⬆️</div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.153.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ================= إعدادات المشهد الأساسية =================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB);
+    scene.fog = new THREE.Fog(0x87CEEB, 100, 300);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 500);
+    camera.position.set(0, 8, 18);
+
+    // إضاءة
+    const ambientLight = new THREE.AmbientLight(0x404066);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(50, 80, 30);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.left = -100;
+    dirLight.shadow.camera.right = 100;
+    dirLight.shadow.camera.top = 100;
+    dirLight.shadow.camera.bottom = -100;
+    scene.add(dirLight);
+
+    // ================= الخريطة والعقبات =================
+    const groundGeometry = new THREE.PlaneGeometry(200, 200);
+    const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x3a5f0b, roughness: 0.8 });
+    const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const obstacles = [];
+    function addObstacle(x, z, w, h, d, color = 0x888888) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({ color });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, h/2, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      const box = new THREE.Box3().setFromObject(mesh);
+      obstacles.push(box);
+    }
+
+    // عقبات متنوعة تشبه مباني وجدران
+    const obstacleData = [
+      [15, 15, 6, 5, 6, 0xcc9966], [ -10, 20, 4, 7, 4, 0x996633],
+      [25, -15, 8, 3, 8, 0xaaaaff], [ -20, -10, 5, 6, 5, 0x6699cc],
+      [5, -25, 7, 4, 7, 0xcc6666],  [ -25, 5, 4, 5, 4, 0x99cc99],
+      [0, 30, 6, 8, 6, 0xcccc88],   [ -30, -25, 5, 5, 5, 0x88aacc],
+      [30, -5, 5, 5, 5, 0xcc88cc],  [ -5, -30, 7, 4, 7, 0x88cc88]
+    ];
+    obstacleData.forEach(d => addObstacle(d[0], d[1], d[2], d[3], d[4], d[5]));
+
+    // ================= بناء شخصية بشرية =================
+    function createHumanoid(color = 0xffaa00) {
+      const group = new THREE.Group();
+      
+      // الجسم (جذع)
+      const torsoGeo = new THREE.BoxGeometry(0.9, 1.1, 0.5);
+      const torsoMat = new THREE.MeshStandardMaterial({ color });
+      const torso = new THREE.Mesh(torsoGeo, torsoMat);
+      torso.position.y = 1.6; // بداية الجذع فوق الأرجل
+      torso.castShadow = true;
+      torso.receiveShadow = true;
+      group.add(torso);
+
+      // الرأس
+      const headGeo = new THREE.SphereGeometry(0.35, 8, 6);
+      const headMat = new THREE.MeshStandardMaterial({ color: 0xffddbb });
+      const head = new THREE.Mesh(headGeo, headMat);
+      head.position.y = 2.35;
+      head.castShadow = true;
+      head.receiveShadow = true;
+      group.add(head);
+
+      // الذراع الأيسر
+      const armGeo = new THREE.BoxGeometry(0.25, 0.9, 0.25);
+      const limbMat = new THREE.MeshStandardMaterial({ color });
+      const leftArm = new THREE.Mesh(armGeo, limbMat);
+      leftArm.position.set(-0.6, 2.0, 0);
+      leftArm.castShadow = true;
+      leftArm.receiveShadow = true;
+      group.add(leftArm);
+      
+      // الذراع الأيمن
+      const rightArm = new THREE.Mesh(armGeo, limbMat);
+      rightArm.position.set(0.6, 2.0, 0);
+      rightArm.castShadow = true;
+      rightArm.receiveShadow = true;
+      group.add(rightArm);
+
+      // الساقين
+      const legGeo = new THREE.BoxGeometry(0.3, 1.1, 0.3);
+      const leftLeg = new THREE.Mesh(legGeo, limbMat);
+      leftLeg.position.set(-0.25, 0.55, 0);
+      leftLeg.castShadow = true;
+      leftLeg.receiveShadow = true;
+      group.add(leftLeg);
+      
+      const rightLeg = new THREE.Mesh(legGeo, limbMat);
+      rightLeg.position.set(0.25, 0.55, 0);
+      rightLeg.castShadow = true;
+      rightLeg.receiveShadow = true;
+      group.add(rightLeg);
+
+      // السلاح (يتم ربطه لاحقاً) – سنعيده فارغاً ونضيفه خارجياً
+      group.userData.humanoidParts = { torso, head, leftArm, rightArm, leftLeg, rightLeg };
+      return group;
+    }
+
+    // دالة ربط السلاح باليد اليمنى (كمجموعة منفصلة تتحرك مع الشخصية)
+    function attachGunToHumanoid(humanoidGroup) {
+      const gunGroup = new THREE.Group();
+      const gunBody = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.15, 0.9),
+        new THREE.MeshStandardMaterial({ color: 0x333333 })
+      );
+      gunBody.position.set(0, 0, 0.5); // توجيه السلاح للأمام
+      gunGroup.add(gunBody);
+      // تحديد نقطة الفوهة (طرف السلاح الأمامي)
+      const muzzle = new THREE.Object3D();
+      muzzle.position.set(0, 0, 0.95);
+      gunGroup.add(muzzle);
+      gunGroup.userData.muzzle = muzzle;
+
+      // وضع السلاح في يد الشخصية اليمنى
+      const rightHandPos = new THREE.Vector3(0.6, 2.0, 0.25); // موضع اليد اليمنى
+      gunGroup.position.copy(rightHandPos);
+      humanoidGroup.add(gunGroup);
+      return gunGroup;
+    }
+
+    // ================= اللاعب =================
+    const playerGroup = createHumanoid(0xffaa00);
+    playerGroup.position.set(0, 0, 0); // الأقدام على الأرض
+    scene.add(playerGroup);
+    const playerGun = attachGunToHumanoid(playerGroup);
+
+    // إحصائيات اللاعب
+    const playerState = {
+      health: 100,
+      maxHealth: 100,
+      ammo: 30,
+      maxAmmo: 30,
+      velocity: new THREE.Vector3(),
+      onGround: true,
+      jumpSpeed: 10,
+      gravity: 20,
+      moveSpeed: 8
+    };
+
+    // صندوق تصادم للاعب (يغطي الجسم كاملاً)
+    function getPlayerCollisionBox(position) {
+      const halfW = 0.5;  // نصف عرض الجسم
+      const halfD = 0.4;
+      const totalHeight = 2.7; // من القدم لأعلى الرأس
+      return new THREE.Box3(
+        new THREE.Vector3(position.x - halfW, position.y, position.z - halfD),
+        new THREE.Vector3(position.x + halfW, position.y + totalHeight, position.z + halfD)
+      );
+    }
+
+    // ================= الأعداء (بوتات بشكل بشري) =================
+    const bots = [];
+    function createBot(x, z, color = 0xff4444) {
+      const botGroup = createHumanoid(color);
+      botGroup.position.set(x, 0, z);
+      scene.add(botGroup);
+      const botGun = attachGunToHumanoid(botGroup);
+      
+      const bot = {
+        group: botGroup,
+        gun: botGun,
+        health: 60,
+        maxHealth: 60,
+        state: 'WANDER',
+        target: new THREE.Vector3(x, 0, z),
+        wanderTimer: 0,
+        shootCooldown: 0,
+        detectionRange: 20,
+        attackRange: 12,
+        speed: 4,
+        velocity: new THREE.Vector3(),
+        onGround: true
+      };
+      bots.push(bot);
+      return bot;
+    }
+    createBot(10, 10, 0xff4444);
+    createBot(-15, -15, 0xff44ff);
+
+    // ================= كاميرا الشخص الثالث =================
+    let cameraDistance = 8;
+    let cameraAzimuth = 0;
+    let cameraElevation = 0.4;
+    const cameraTarget = new THREE.Vector3();
+
+    function updateCamera() {
+      const playerPos = playerGroup.position;
+      const sinAz = Math.sin(cameraAzimuth);
+      const cosAz = Math.cos(cameraAzimuth);
+      const sinEl = Math.sin(cameraElevation);
+      const cosEl = Math.cos(cameraElevation);
+      
+      const offset = new THREE.Vector3(
+        cosAz * cosEl,
+        sinEl,
+        sinAz * cosEl
+      ).normalize().multiplyScalar(cameraDistance);
+      
+      camera.position.copy(playerPos.clone().add(offset));
+      // الكاميرا تنظر إلى منتصف جسم اللاعب (أعلى قليلاً)
+      cameraTarget.copy(playerPos).y += 1.5;
+      camera.lookAt(cameraTarget);
+    }
+
+    // ================= آلية إطلاق النار =================
+    const bullets = [];
+    function shootBullet(origin, direction, isPlayer = true) {
+      const bulletGeo = new THREE.SphereGeometry(0.15);
+      const bulletMat = new THREE.MeshBasicMaterial({ color: isPlayer ? 0xffff00 : 0xff0000 });
+      const bullet = new THREE.Mesh(bulletGeo, bulletMat);
+      bullet.position.copy(origin);
+      scene.add(bullet);
+      bullets.push({
+        mesh: bullet,
+        velocity: direction.clone().multiplyScalar(40),
+        life: 1.5,
+        isPlayer
+      });
+    }
+
+    // وميض الفوهة
+    function muzzleFlash(gunGroup) {
+      if (!gunGroup) return;
+      const gunBody = gunGroup.children[0];
+      gunBody.material.color.set(0xffff00);
+      setTimeout(() => { gunBody.material.color.set(0x333333); }, 80);
+    }
+
+    // صوت إطلاق نار بسيط
+    let audioCtx;
+    function playShootSound() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.1);
+    }
+
+    // ================= تصادم العوائق =================
+    function checkCollisionWithObstacles(box) {
+      for (let obsBox of obstacles) {
+        if (box.intersectsBox(obsBox)) return true;
+      }
+      return false;
+    }
+
+    // ================= تحديث الذكاء الاصطناعي =================
+    function updateBots(delta) {
+      const playerPos = playerGroup.position;
+      bots.forEach(bot => {
+        if (bot.health <= 0) return;
+        const botPos = bot.group.position;
+        const distToPlayer = botPos.distanceTo(playerPos);
+
+        // تغيير الحالة حسب المسافة
+        if (distToPlayer < bot.attackRange && bot.state !== 'ATTACK') {
+          bot.state = 'ATTACK';
+        } else if (distToPlayer < bot.detectionRange && bot.state === 'WANDER') {
+          bot.state = 'CHASE';
+        } else if (distToPlayer > bot.detectionRange * 1.5 && bot.state !== 'WANDER') {
+          bot.state = 'WANDER';
+        }
+
+        let moveDir = new THREE.Vector3();
+        if (bot.state === 'WANDER') {
+          bot.wanderTimer -= delta;
+          if (bot.wanderTimer <= 0 || botPos.distanceTo(bot.target) < 1.5) {
+            for (let i=0; i<20; i++) {
+              const testX = (Math.random() - 0.5) * 60;
+              const testZ = (Math.random() - 0.5) * 60;
+              const testBox = getPlayerCollisionBox(new THREE.Vector3(testX, 0, testZ));
+              if (!checkCollisionWithObstacles(testBox)) {
+                bot.target.set(testX, 0, testZ);
+                break;
+              }
+            }
+            bot.wanderTimer = 2 + Math.random() * 3;
+          }
+          moveDir = bot.target.clone().sub(botPos).normalize();
+          moveDir.y = 0;
+        } else if (bot.state === 'CHASE' || bot.state === 'ATTACK') {
+          moveDir = playerPos.clone().sub(botPos).normalize();
+          moveDir.y = 0;
+          if (bot.state === 'ATTACK' && distToPlayer < bot.attackRange) {
+            moveDir.set(0,0,0);
+          }
+        }
+
+        // حركة مع تجنب العوائق
+        const speed = bot.speed * delta;
+        const newPos = botPos.clone().add(moveDir.clone().multiplyScalar(speed));
+        const newBox = getPlayerCollisionBox(newPos);
+        if (!checkCollisionWithObstacles(newBox)) {
+          bot.group.position.copy(newPos);
+        }
+        
+        // توجيه البوت نحو اتجاه الحركة أو اللاعب
+        if (moveDir.length() > 0.01) {
+          bot.group.lookAt(botPos.clone().add(moveDir));
+        } else if (bot.state === 'ATTACK') {
+          bot.group.lookAt(playerPos.x, botPos.y, playerPos.z);
+        }
+
+        // هجوم
+        if (bot.state === 'ATTACK' && distToPlayer < bot.attackRange + 3) {
+          bot.shootCooldown -= delta;
+          if (bot.shootCooldown <= 0) {
+            bot.shootCooldown = 1.2;
+            // الفوهة بالنسبة للبوت
+            const muzzleWorld = bot.gun.userData.muzzle.getWorldPosition(new THREE.Vector3());
+            const dir = playerPos.clone().sub(muzzleWorld).normalize();
+            shootBullet(muzzleWorld, dir, false);
+          }
+        }
+      });
+    }
+
+    // ================= تحديث الرصاصات =================
+    function updateBullets(delta) {
+      for (let i = bullets.length-1; i >= 0; i--) {
+        const b = bullets[i];
+        b.life -= delta;
+        if (b.life <= 0) {
+          scene.remove(b.mesh);
+          bullets.splice(i,1);
+          continue;
+        }
+        b.mesh.position.add(b.velocity.clone().multiplyScalar(delta));
+        
+        // اصطدام بالعوائق
+        const bulletBox = new THREE.Box3().setFromObject(b.mesh);
+        let hitObstacle = false;
+        for (let obsBox of obstacles) {
+          if (bulletBox.intersectsBox(obsBox)) { hitObstacle = true; break; }
+        }
+        if (hitObstacle) {
+          scene.remove(b.mesh);
+          bullets.splice(i,1);
+          continue;
+        }
+
+        // اصطدام باللاعب أو الأعداء
+        if (b.isPlayer) {
+          for (let bot of bots) {
+            if (bot.health <= 0) continue;
+            const botBox = getPlayerCollisionBox(bot.group.position);
+            if (botBox.containsPoint(b.mesh.position)) {
+              bot.health -= 25;
+              scene.remove(b.mesh);
+              bullets.splice(i,1);
+              if (bot.health <= 0) {
+                scene.remove(bot.group);
+                // إخفاء البوت
+              }
+              break;
+            }
+          }
+        } else {
+          const playerBox = getPlayerCollisionBox(playerGroup.position);
+          if (playerBox.containsPoint(b.mesh.position)) {
+            playerState.health -= 15;
+            scene.remove(b.mesh);
+            bullets.splice(i,1);
+            if (playerState.health <= 0) respawnPlayer();
+          }
+        }
+      }
+    }
+
+    function respawnPlayer() {
+      playerGroup.position.set(0, 0, 0);
+      playerState.health = playerState.maxHealth;
+      playerState.ammo = playerState.maxAmmo;
+    }
+
+    // ================= المدخلات (كيبورد / لمس) =================
+    const keys = {};
+    window.addEventListener('keydown', e => { keys[e.code] = true; e.preventDefault(); });
+    window.addEventListener('keyup',   e => { keys[e.code] = false; e.preventDefault(); });
+
+    // تحكم الفأرة
+    let mouseSensitivity = 0.002;
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement === renderer.domElement) {
+        cameraAzimuth   -= e.movementX * mouseSensitivity;
+        cameraElevation -= e.movementY * mouseSensitivity;
+        cameraElevation = Math.max(-Math.PI/3, Math.min(Math.PI/3, cameraElevation));
+      }
+    });
+    renderer.domElement.addEventListener('click', () => renderer.domElement.requestPointerLock());
+
+    // إطلاق بالفأرة
+    document.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && document.pointerLockElement === renderer.domElement) {
+        playerShoot();
+      }
+    });
+
+    function playerShoot() {
+      if (playerState.ammo <= 0) return;
+      playerState.ammo--;
+      const muzzleWorld = playerGun.userData.muzzle.getWorldPosition(new THREE.Vector3());
+      const dir = new THREE.Vector3();
+      camera.getWorldDirection(dir);
+      shootBullet(muzzleWorld, dir, true);
+      muzzleFlash(playerGun);
+      playShootSound();
+      updateUI();
+    }
+
+    // أزرار اللمس
+    const joystickArea = document.getElementById('joystick-area');
+    const joystickThumb = document.getElementById('joystick-thumb');
+    let joystickActive = false;
+    let joystickVec = new THREE.Vector2();
+
+    joystickArea.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      joystickActive = true;
+      handleJoystickMove(e.touches[0]);
+    });
+    joystickArea.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (joystickActive) handleJoystickMove(e.touches[0]);
+    });
+    joystickArea.addEventListener('touchend', () => {
+      joystickActive = false;
+      joystickVec.set(0,0);
+      joystickThumb.style.top = '40px';
+      joystickThumb.style.left = '40px';
+    });
+
+    function handleJoystickMove(touch) {
+      const rect = joystickArea.getBoundingClientRect();
+      const centerX = rect.left + rect.width/2;
+      const centerY = rect.top + rect.height/2;
+      let dx = touch.clientX - centerX;
+      let dy = touch.clientY - centerY;
+      const maxDist = rect.width/2 - 30;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+      if (dist > maxDist) {
+        dx = dx / dist * maxDist;
+        dy = dy / dist * maxDist;
+      }
+      joystickThumb.style.left = (40 + dx) + 'px';
+      joystickThumb.style.top  = (40 + dy) + 'px';
+      joystickVec.set(dx / maxDist, -dy / maxDist);
+    }
+
+    document.getElementById('btn-shoot').addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      playerShoot();
+    });
+    document.getElementById('btn-jump').addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (playerState.onGround) {
+        playerState.velocity.y = playerState.jumpSpeed;
+        playerState.onGround = false;
+      }
+    });
+
+    // تحريك الكاميرا باللمس (السحب على الشاشة بعيداً عن الأزرار)
+    let touchLookActive = false;
+    let lastTouchX = 0, lastTouchY = 0;
+    window.addEventListener('touchstart', (e) => {
+      if (e.target === joystickArea || e.target.closest('.btn')) return;
+      if (e.touches.length === 1) {
+        touchLookActive = true;
+        lastTouchX = e.touches[0].clientX;
+        lastTouchY = e.touches[0].clientY;
+      }
+    });
+    window.addEventListener('touchmove', (e) => {
+      if (!touchLookActive) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - lastTouchX;
+      const dy = touch.clientY - lastTouchY;
+      cameraAzimuth   -= dx * 0.005;
+      cameraElevation -= dy * 0.005;
+      cameraElevation = Math.max(-Math.PI/3, Math.min(Math.PI/3, cameraElevation));
+      lastTouchX = touch.clientX;
+      lastTouchY = touch.clientY;
+    });
+    window.addEventListener('touchend', () => { touchLookActive = false; });
+
+    // ================= حلقة التحديث =================
+    const clock = new THREE.Clock();
+
+    function updateUI() {
+      document.getElementById('health-bar-fill').style.width = 
+        (playerState.health / playerState.maxHealth * 100) + '%';
+      document.getElementById('ammo-display').textContent = 
+        `🔫 الذخيرة: ${playerState.ammo} / ${playerState.maxAmmo}`;
+    }
+
+    function updatePlayer(delta) {
+      // الجاذبية
+      playerState.velocity.y -= playerState.gravity * delta;
+      playerGroup.position.y += playerState.velocity.y * delta;
+
+      // اصطدام الأرض
+      if (playerGroup.position.y <= 0) {
+        playerGroup.position.y = 0;
+        playerState.velocity.y = 0;
+        playerState.onGround = true;
+      } else {
+        playerState.onGround = false;
+      }
+
+      // الحركة الأفقية
+      let moveX = 0, moveZ = 0;
+      if (keys['KeyW'] || keys['ArrowUp'])    moveZ += 1;
+      if (keys['KeyS'] || keys['ArrowDown'])  moveZ -= 1;
+      if (keys['KeyA'] || keys['ArrowLeft'])  moveX -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) moveX += 1;
+      if (keys['Space'] && playerState.onGround) {
+        playerState.velocity.y = playerState.jumpSpeed;
+        playerState.onGround = false;
+      }
+
+      if (joystickActive) {
+        moveX += joystickVec.x;
+        moveZ += joystickVec.y;
+      }
+
+      if (moveX !== 0 || moveZ !== 0) {
+        const inputDir = new THREE.Vector2(moveX, moveZ).normalize();
+        const camForward = new THREE.Vector3();
+        camera.getWorldDirection(camForward);
+        camForward.y = 0;
+        camForward.normalize();
+        const camRight = new THREE.Vector3().crossVectors(camForward, camera.up).normalize();
+        
+        const moveDelta = camRight.clone().multiplyScalar(inputDir.x * playerState.moveSpeed * delta)
+                          .add(camForward.clone().multiplyScalar(inputDir.y * playerState.moveSpeed * delta));
+        const newPos = playerGroup.position.clone().add(moveDelta);
+        const newBox = getPlayerCollisionBox(newPos);
+        if (!checkCollisionWithObstacles(newBox)) {
+          playerGroup.position.copy(newPos);
+        }
+        // تدوير اللاعب نحو الحركة
+        if (moveDelta.length() > 0.01) {
+          const angle = Math.atan2(moveDelta.x, moveDelta.z);
+          playerGroup.rotation.y = angle;
+        }
+      }
+    }
+
+    function animate() {
+      const delta = Math.min(clock.getDelta(), 0.2);
+      updatePlayer(delta);
+      updateBots(delta);
+      updateBullets(delta);
+      updateCamera();
+      updateUI();
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    updateUI();
+    animate();
+  </script>
+</body>
+</html>
